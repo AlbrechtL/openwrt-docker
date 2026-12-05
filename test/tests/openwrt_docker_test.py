@@ -29,6 +29,11 @@ def docker_compose_file(pytestconfig, parameter, docker_compose_project_name):
     with open(compose_file_template) as f:
         list_doc = yaml.safe_load(f)
 
+    # Always start with an empty data volume. 'docker compose down -v' (pytest-docker cleanup) only removes volumes
+    # created by Docker Compose itself, but not the ones created by vackup below. Without this, a volume from a
+    # previous test survives and e.g. the migration tests find an already existing OpenWrt image.
+    os.system(f"docker volume rm -f {docker_compose_project_name}_data >/dev/null 2>/dev/null")
+
     if parameter:
         # Change environment variables
         if len(parameter) >= 2:
