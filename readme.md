@@ -118,6 +118,20 @@ or for the latest development master. The `--no-cache` option is necessary to ge
 docker build --no-cache -t openwrt-docker . --build-arg OPENWRT_VERSION="master"
 ```
 
+### Build with a custom OpenWrt image
+You can use a self-compiled OpenWrt image instead of an official one. Pass the directory that contains the image as the build context `custom-image` and the image file name as `OPENWRT_CUSTOM_IMAGE`:
+```bash
+docker build -t openwrt-docker . \
+  --build-context custom-image=<path-to-openwrt>/bin/targets/x86/64 \
+  --build-arg OPENWRT_CUSTOM_IMAGE=openwrt-x86-64-generic-squashfs-combined-efi.img.gz
+```
+Requirements and notes:
+* The image must be a `*-squashfs-combined-efi.img.gz` for the target architecture (x86_64 or armsr/armv8).
+* The container version is `custom-<content of version.buildinfo>` if that file is in the same directory.
+* Only the minimum packages are installed from the official OpenWrt feeds: `qemu-ga` and `losetup`. You can change this list with `--build-arg OPENWRT_CUSTOM_PACKAGES="qemu-ga losetup <more packages>"`. Package feeds of the image that are not reachable (e.g. self-built feeds) are skipped during the build.
+* Don't install `kmod-*` packages this way. They won't match the kernel of a self-compiled image. Build them into the image instead.
+* The LuCI forwarding to port 9000 (`FORWARD_LUCI`) needs HTTPS inside OpenWrt. If your image has no `luci-ssl`, add it to `OPENWRT_CUSTOM_PACKAGES` or build it into the image.
+
 ## Acknowledgement
 
 I would like to thanks to following Open Source projects. Without these great works this container would not be possible

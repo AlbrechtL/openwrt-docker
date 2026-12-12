@@ -47,6 +47,12 @@ RUN npm install
 RUN npm run build -- "--base-href='./'"
 
 ########################################################################################################################
+# Optional custom OpenWrt image
+# Empty by default. Override it with: --build-context custom-image=<directory containing the custom image>
+########################################################################################################################
+FROM scratch AS custom-image
+
+########################################################################################################################
 # OpenWrt image
 ########################################################################################################################
 FROM alpine:latest
@@ -56,6 +62,11 @@ ARG TARGETPLATFORM
 ARG OPENWRT_ROOTFS_IMG
 ARG OPENWRT_KERNEL
 ARG OPENWRT_ROOTFS_TAR
+# File name of a custom OpenWrt squashfs-combined-efi.img.gz inside the "custom-image" build context.
+# If empty, the official OpenWrt image of OPENWRT_VERSION is downloaded.
+ARG OPENWRT_CUSTOM_IMAGE=""
+# Packages installed from the official OpenWrt feeds into a custom image (kmods won't match a self-compiled kernel)
+ARG OPENWRT_CUSTOM_PACKAGES="qemu-ga losetup"
 
 # Configure Alpine
 RUN echo "Building for platform '$TARGETPLATFORM'" \
@@ -93,8 +104,17 @@ RUN echo "Building for platform '$TARGETPLATFORM'" \
 COPY ./openwrt_additional /var/vm/openwrt_additional
 
 # Handle different CPUs architectures and choose the correct OpenWrt images
-RUN echo "Building for platform '$TARGETPLATFORM'" \
-    && if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
+RUN --mount=type=bind,from=custom-image,target=/custom-image \
+    echo "Building for platform '$TARGETPLATFORM'" \
+    && if [ -n "$OPENWRT_CUSTOM_IMAGE" ]; then \
+        if [ ! -f "/custom-image/$OPENWRT_CUSTOM_IMAGE" ]; then \
+            echo "Error: Custom image '$OPENWRT_CUSTOM_IMAGE' not found. Pass its directory with --build-context custom-image=<dir>"; \
+            exit 1; \
+        fi; \
+        OPENWRT_VERSION="custom-$(cat /custom-image/version.buildinfo 2>/dev/null || echo unknown)"; \
+        echo "Using custom OpenWrt image '$OPENWRT_CUSTOM_IMAGE' (version '$OPENWRT_VERSION')"; \
+        cp "/custom-image/$OPENWRT_CUSTOM_IMAGE" /var/vm/squashfs-combined-${OPENWRT_VERSION}.img.gz; \
+    elif [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
         if [ "$OPENWRT_VERSION" = "master" ]; then \
             OPENWRT_IMAGE="https://downloads.openwrt.org/snapshots/targets/x86/64/openwrt-x86-64-generic-squashfs-combined-efi.img.gz"; \
         elif [ "$OPENWRT_VERSION" = "24.10-SNAPSHOT" ]; then \
@@ -120,7 +140,9 @@ RUN echo "Building for platform '$TARGETPLATFORM'" \
     fi \
     \
     # Get OpenWrt images  \
-    && wget $OPENWRT_IMAGE -O /var/vm/squashfs-combined-${OPENWRT_VERSION}.img.gz \
+    && if [ -z "$OPENWRT_CUSTOM_IMAGE" ]; then \
+        wget $OPENWRT_IMAGE -O /var/vm/squashfs-combined-${OPENWRT_VERSION}.img.gz; \
+    fi \
     && gzip -d /var/vm/squashfs-combined-${OPENWRT_VERSION}.img.gz \
     \
     # 4k align the OpenWrt image so qemu doesn't complain about resize errors \
@@ -175,31 +197,58 @@ RUN echo "Building for platform '$TARGETPLATFORM'" \
     \
     # Wait for OpenWrt startup and update repo \
     && until ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new root@localhost -p $SSH_PORT "cat /etc/banner"; do echo "Waiting for OpenWrt boot ..."; sleep 1; done \
-    # Update package repo. Some some reasons it can fail. So try it until we are successfull. \
-    && until ssh root@localhost -p $SSH_PORT "${PACKAGE_UPDATE}"; do echo "Retrying ${PACKAGE_UPDATE} ..."; sleep 1; done\
-    # Download Luci, qemu guest agent and mDNS support \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} qemu-ga luci luci-ssl umdns losetup ${PACKAGE_EXTRA}" \
-    # Download USB, PCI and PCIe support \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} usbutils pciutils" \
-    # Download Wi-Fi access point support and Wi-Fi USB devices support \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} hostapd wpa-supplicant kmod-mt7921u" \
-    # Download celluar network support \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} modemmanager kmod-usb-net-qmi-wwan luci-proto-modemmanager qmi-utils" \
-    # Download basic GPS support \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} kmod-usb-serial minicom gpsd" \
-    # Add Wireguard support \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} wireguard-tools luci-proto-wireguard" \
-    # Add Power off script support \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} luci-app-advanced-reboot" \
+    && if [ -z "$OPENWRT_CUSTOM_IMAGE" ]; then \
+        # Update package repo. Some some reasons it can fail. So try it until we are successfull. \
+        until ssh root@localhost -p $SSH_PORT "${PACKAGE_UPDATE}"; do echo "Retrying ${PACKAGE_UPDATE} ..."; sleep 1; done \
+        # Download Luci, qemu guest agent and mDNS support \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} qemu-ga luci luci-ssl umdns losetup ${PACKAGE_EXTRA}" \
+        # Download USB, PCI and PCIe support \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} usbutils pciutils" \
+        # Download Wi-Fi access point support and Wi-Fi USB devices support \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} hostapd wpa-supplicant kmod-mt7921u" \
+        # Download celluar network support \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} modemmanager kmod-usb-net-qmi-wwan luci-proto-modemmanager qmi-utils" \
+        # Download basic GPS support \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} kmod-usb-serial minicom gpsd" \
+        # Add Wireguard support \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} wireguard-tools luci-proto-wireguard" \
+        # Add Power off script support \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} luci-app-advanced-reboot" \
+        \
+        # Add some files \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL}  openssh-sftp-server" \
+        && chmod +x /var/vm/openwrt_additional/usr/bin/* \
+        && scp -P $SSH_PORT /var/vm/openwrt_additional/usr/bin/* root@localhost:/usr/bin \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_REMOVE} openssh-sftp-server"; \
+    else \
+        # Custom image: Its feed list can contain feeds that only exist locally (e.g. self-built feeds). \
+        # Temporarily use only the official feeds that are reachable, install the minimal packages and restore the feed list. \
+        ssh root@localhost -p $SSH_PORT 'set -e; \
+            mv /etc/apk/repositories.d/distfeeds.list /tmp/distfeeds.list.orig; \
+            for url in $(grep "^http" /tmp/distfeeds.list.orig); do \
+                if uclient-fetch -q --spider "$url"; then \
+                    echo "$url" >> /etc/apk/repositories.d/build-official.list; \
+                else \
+                    echo "Skipping unreachable feed $url"; \
+                fi; \
+            done' \
+        && RETRY=0 \
+        && until ssh root@localhost -p $SSH_PORT "${PACKAGE_UPDATE}"; do \
+            RETRY=$((RETRY + 1)); \
+            if [ $RETRY -ge 5 ]; then echo "Error: ${PACKAGE_UPDATE} failed"; exit 1; fi; \
+            echo "Retrying ${PACKAGE_UPDATE} ..."; sleep 2; \
+        done \
+        && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL} ${OPENWRT_CUSTOM_PACKAGES}" \
+        && ssh root@localhost -p $SSH_PORT 'rm /etc/apk/repositories.d/build-official.list; \
+            mv /tmp/distfeeds.list.orig /etc/apk/repositories.d/distfeeds.list' \
+        # Add some files. Custom images may have no SFTP server, so do not use scp. \
+        && for f in /var/vm/openwrt_additional/usr/bin/*; do \
+            ssh root@localhost -p $SSH_PORT "cat > /usr/bin/$(basename $f) && chmod +x /usr/bin/$(basename $f)" < "$f" || exit 1; \
+        done; \
+    fi \
     \
     # Add default network config \
     && ssh root@localhost -p $SSH_PORT "uci set network.lan.ipaddr='172.31.1.1/24'; uci commit network" \
-    \
-    # Add some files \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_INSTALL}  openssh-sftp-server" \
-    && chmod +x /var/vm/openwrt_additional/usr/bin/* \
-    && scp -P $SSH_PORT /var/vm/openwrt_additional/usr/bin/* root@localhost:/usr/bin \
-    && ssh root@localhost -p $SSH_PORT "${PACKAGE_REMOVE} openssh-sftp-server" \
     \
     # Sync changes into image and shutdown qemu \
     && ssh root@localhost -p $SSH_PORT 'sync; poweroff' \
