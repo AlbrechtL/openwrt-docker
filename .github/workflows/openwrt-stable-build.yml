@@ -9,9 +9,9 @@ jobs:
   build-test-publish:
     uses: ./.github/workflows/build-test-publish.yml
     with:
-      openwrt_version: 25.12.6
+      openwrt_version: 25.12.7
       ci_tag: ci-openwrt-stable
-      app_version_prefix: 25.12.6
+      app_version_prefix: 25.12.7
       publish_tags: latest
       publish_versioned_tag: true
     secrets: inherit

@@ -57,7 +57,7 @@ FROM scratch AS custom-image
 ########################################################################################################################
 FROM alpine:latest
 
-ARG OPENWRT_VERSION="25.12.6"
+ARG OPENWRT_VERSION="25.12.7"
 ARG TARGETPLATFORM
 ARG OPENWRT_ROOTFS_IMG
 ARG OPENWRT_KERNEL
